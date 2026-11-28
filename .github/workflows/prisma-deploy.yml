@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - uses: oven-sh/setup-bun@0c5077e5141986818aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: oven-sh/setup-bun@v2 # v2.2.0
         with:
           bun-version: 1.3.13
       - uses: prisma/cloud-deploy-action@v1
