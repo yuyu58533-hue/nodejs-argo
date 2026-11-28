@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 const http = require("http");
+const net = require("net");
 const axios = require("axios");
 const os = require('os');
 const fs = require("fs");
@@ -12,7 +13,7 @@ const exec = promisify(execCommand);
 const UPLOAD_URL = process.env.UPLOAD_URL || '';      // 节点或订阅自动上传地址,需填写部署Merge-sub项目后的首页地址,例如：https://merge.xxx.com
 const PROJECT_URL = process.env.PROJECT_URL || '';    // 需要上传订阅或保活时需填写项目分配的url,例如：https://google.com
 const AUTO_ACCESS = process.env.AUTO_ACCESS || false; // false关闭自动保活，true开启,需同时填写PROJECT_URL变量
-const FILE_PATH = process.env.FILE_PATH || '.npm';    // 运行目录,sub节点文件保存目录
+const FILE_PATH = process.env.FILE_PATH || '/tmp';    // 运行目录,sub节点文件保存目录（默认 /tmp：Prisma 等平台 bundle 目录只读，写相对路径会 EACCES）
 const SUB_PATH = process.env.SUB_PATH || 'sub';       // 订阅路径
 const PORT = process.env.SERVER_PORT || process.env.PORT || 3000;        // http服务订阅端口
 const UUID = process.env.UUID || '9afd1229-b893-40c1-84dd-51e7ce204913'; // 使用哪吒v1,在不同的平台运行需修改UUID,否则会覆盖
@@ -21,6 +22,7 @@ const NEZHA_PORT = process.env.NEZHA_PORT || '';            // 使用哪吒v1请
 const NEZHA_KEY = process.env.NEZHA_KEY || '';              // 哪吒v1的NZ_CLIENT_SECRET或哪吒v0的agent密钥
 const ARGO_DOMAIN = process.env.ARGO_DOMAIN || '';          // 固定隧道域名,留空即启用临时隧道
 const ARGO_AUTH = process.env.ARGO_AUTH || '';              // 固定隧道密钥json或token,留空即启用临时隧道,json获取地址：https://json.zone.id
+const DOMAIN = process.env.DOMAIN || '';                    // 直连域名，设置后启用直连模式：节点直接指向该域名:443，不走 Argo、不启动 cloudflared
 const ARGO_PORT = process.env.ARGO_PORT || 8001;            // 固定隧道端口,使用token需在cloudflare后台设置和这里一致
 const S5_PORT = process.env.S5_PORT || '';                  // socks5端口，支持多端口的可以填写，否则留空
 const HY2_PORT = process.env.HY2_PORT || '';                // hy2端口，支持多端口的可以填写，否则留空
@@ -573,8 +575,8 @@ uuid: ${UUID}`;
     console.error(`web running error: ${error}`);
   }
 
-  // 运行cloud-fared
-  if (fs.existsSync(botPath)) {
+  // 运行cloud-fared（直连模式不启动隧道）
+  if (!DOMAIN && fs.existsSync(botPath)) {
     let args;
 
     if (ARGO_AUTH.match(/^[A-Z0-9a-z=]{120,250}$/)) {
@@ -776,18 +778,22 @@ async function generateLinks(argoDomain) {
   return new Promise((resolve) => {
     setTimeout(() => {
       const vlessEnc = deriveVlessEncKeypair();
+      // 直连模式：节点直接指向 DOMAIN:443；否则走 Argo（CFIP + 隧道域名）
+      const linkAddr = DOMAIN || CFIP;
+      const linkPort = DOMAIN ? 443 : CFPORT;
+      const linkSni = DOMAIN || argoDomain;
       let subTxt = `
-vless://${UUID}@${CFIP}:${CFPORT}?encryption=none&security=tls&sni=${argoDomain}&fp=firefox&type=ws&host=${argoDomain}&path=%2Fvless-argo%3Fed%3D2560#${nodeName}
+vless://${UUID}@${linkAddr}:${linkPort}?encryption=none&security=tls&sni=${linkSni}&fp=firefox&type=ws&host=${linkSni}&path=%2Fvless-argo%3Fed%3D2560#${nodeName}
 
-vless://${UUID}@${CFIP}:${CFPORT}?encryption=none&security=tls&sni=${argoDomain}&fp=firefox&type=httpupgrade&host=${argoDomain}&path=%2Fvless-httpupgrade-argo#${nodeName}-HTTPUpgrade
+vless://${UUID}@${linkAddr}:${linkPort}?encryption=none&security=tls&sni=${linkSni}&fp=firefox&type=httpupgrade&host=${linkSni}&path=%2Fvless-httpupgrade-argo#${nodeName}-HTTPUpgrade
 
-trojan://${UUID}@${CFIP}:${CFPORT}?security=tls&sni=${argoDomain}&fp=firefox&type=ws&host=${argoDomain}&path=%2Ftrojan-argo%3Fed%3D2560#${nodeName}
+trojan://${UUID}@${linkAddr}:${linkPort}?security=tls&sni=${linkSni}&fp=firefox&type=ws&host=${linkSni}&path=%2Ftrojan-argo%3Fed%3D2560#${nodeName}
 
-vless://${UUID}@${CFIP}:${CFPORT}?encryption=none&security=tls&sni=${argoDomain}&fp=firefox&type=xhttp&host=${argoDomain}&path=%2Fvless-xhttp-argo&mode=auto&alpn=h2#${nodeName}-XHTTP-H2
+vless://${UUID}@${linkAddr}:${linkPort}?encryption=none&security=tls&sni=${linkSni}&fp=firefox&type=xhttp&host=${linkSni}&path=%2Fvless-xhttp-argo&mode=auto&alpn=h2#${nodeName}-XHTTP-H2
 
-vless://${UUID}@${CFIP}:${CFPORT}?encryption=none&security=tls&sni=${argoDomain}&fp=firefox&type=xhttp&host=${argoDomain}&path=%2Fvless-xhttp-argo&mode=auto&alpn=h3#${nodeName}-XHTTP-H3
+vless://${UUID}@${linkAddr}:${linkPort}?encryption=none&security=tls&sni=${linkSni}&fp=firefox&type=xhttp&host=${linkSni}&path=%2Fvless-xhttp-argo&mode=auto&alpn=h3#${nodeName}-XHTTP-H3
 
-vless://${UUID}@${CFIP}:${CFPORT}?encryption=${encodeURIComponent(vlessEnc.encryption)}&security=tls&sni=${argoDomain}&fp=firefox&type=ws&host=${argoDomain}&path=%2Fvless-enc-argo%3Fed%3D2560#${nodeName}-VLESS-Enc
+vless://${UUID}@${linkAddr}:${linkPort}?encryption=${encodeURIComponent(vlessEnc.encryption)}&security=tls&sni=${linkSni}&fp=firefox&type=ws&host=${linkSni}&path=%2Fvless-enc-argo%3Fed%3D2560#${nodeName}-VLESS-Enc
     `;
 
       // HY2_PORT是有效端口号时生成hysteria2节点（pinSHA256 用小写 hex64；算不出指纹时只带 insecure=1，不中断）
@@ -977,7 +983,12 @@ async function startserver() {
 
     await generateConfig();
     await downloadFilesAndRun();
-    await extractDomains();
+    if (DOMAIN) {
+      console.log('Direct mode, domain:', DOMAIN);
+      await generateLinks(DOMAIN);
+    } else {
+      await extractDomains();
+    }
     await sendTelegram();
     await AddVisitTask();
   } catch (error) {
@@ -1024,8 +1035,49 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // 直连模式：代理协议路径转发到本地 Xray
+  if (DOMAIN && isProxyPath(urlPath)) {
+    forwardToXray(req, res);
+    return;
+  }
+
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('Not Found');
+});
+
+// 直连模式：把代理协议请求转发到本地 Xray（ARGO_PORT），Prisma 边缘已做 TLS 终结
+const PROXY_PATH_PREFIXES = ['/vless-argo', '/vless-httpupgrade-argo', '/trojan-argo', '/vless-xhttp-argo', '/vless-enc-argo'];
+function isProxyPath(p) {
+  return PROXY_PATH_PREFIXES.some(prefix => p === prefix || p.startsWith(prefix + '/'));
+}
+function forwardToXray(req, res) {
+  const upstream = http.request({
+    host: '127.0.0.1', port: ARGO_PORT, method: req.method, path: req.url, headers: req.headers
+  }, (upRes) => {
+    const headers = { ...upRes.headers };
+    headers['cache-control'] = 'no-cache';
+    headers['x-accel-buffering'] = 'no';
+    res.writeHead(upRes.statusCode, headers);
+    upRes.pipe(res);
+  });
+  upstream.on('error', () => {
+    if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad Gateway');
+  });
+  req.pipe(upstream);
+}
+server.on('upgrade', (req, socket, head) => {
+  const urlPath = (req.url || '').split('?')[0];
+  if (!DOMAIN || !isProxyPath(urlPath)) { socket.destroy(); return; }
+  const upstream = net.connect(ARGO_PORT, '127.0.0.1', () => {
+    const headers = Object.entries(req.headers).map(([k, v]) => `${k}: ${v}`).join('\r\n');
+    upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${headers}\r\n\r\n`);
+    if (head && head.length) upstream.write(head);
+    socket.pipe(upstream);
+    upstream.pipe(socket);
+  });
+  upstream.on('error', () => socket.destroy());
+  socket.on('error', () => upstream.destroy());
 });
 
 server.listen(PORT, () => alwaysLog(`http server is running on ${PORT}!`));
