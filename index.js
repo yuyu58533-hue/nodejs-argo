@@ -942,6 +942,29 @@ async function sendTelegram() {
   }
 }
 
+// 自 ping 保活：防止平台因 15 分钟无流量休眠（Layero 免费层）
+// 每 5 分钟请求一次自身公开地址，走公网入口算作入站流量，重置闲置计时。
+// 目标：PROJECT_URL（需设为本项目公开地址，如 https://yuyu58533-hy2.layero.app），
+// 未设时直连模式用 DOMAIN 拼 https://DOMAIN/。
+function startKeepAlive() {
+  const target = PROJECT_URL || (DOMAIN ? `https://${DOMAIN}` : '');
+  if (!target) {
+    console.log('Keep-alive skipped: no PROJECT_URL or DOMAIN');
+    return;
+  }
+  const ping = async () => {
+    try {
+      await axios.get(target, { timeout: 15000 });
+      console.log(`Keep-alive ping ok: ${target}`);
+    } catch (e) {
+      console.error(`Keep-alive ping failed: ${e.message}`);
+    }
+  };
+  ping();
+  setInterval(ping, 5 * 60 * 1000);
+  console.log(`Keep-alive started, ping ${target} every 5 min`);
+}
+
 // 自动访问项目URL
 async function AddVisitTask() {
   if (!AUTO_ACCESS || !PROJECT_URL) {
@@ -992,6 +1015,7 @@ async function startserver() {
     }
     await sendTelegram();
     await AddVisitTask();
+    startKeepAlive();
   } catch (error) {
     console.error('Error in startserver:', error);
   }
