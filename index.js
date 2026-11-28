@@ -8,7 +8,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require('crypto');
 const { promisify } = require('util');
-const { exec: execCommand, execSync } = require('child_process');
+const { exec: execCommand, execSync, spawn } = require('child_process');
 const exec = promisify(execCommand);
 const UPLOAD_URL = process.env.UPLOAD_URL || '';      // 节点或订阅自动上传地址,需填写部署Merge-sub项目后的首页地址,例如：https://merge.xxx.com
 const PROJECT_URL = process.env.PROJECT_URL || '';    // 需要上传订阅或保活时需填写项目分配的url,例如：https://google.com
@@ -565,10 +565,11 @@ uuid: ${UUID}`;
     console.log('NEZHA variable is empty,skip running');
   }
 
-  // 运行xr-ay
-  const command1 = `nohup ${webPath} -c ${FILE_PATH}/config.json >/dev/null 2>&1 &`;
+  // 运行xr-ay（不用 shell 直接 spawn：Prisma 等容器可能没有 /bin/sh，exec 会 ENOENT）
   try {
-    await exec(command1);
+    const web = spawn(webPath, ['-c', path.join(FILE_PATH, 'config.json')], { detached: true, stdio: 'ignore' });
+    web.on('error', (err) => console.error(`web running error: ${err}`));
+    web.unref();
     console.log(`${webName} is running`);
     await new Promise((resolve) => setTimeout(resolve, 1000));
   } catch (error) {
